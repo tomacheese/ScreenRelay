@@ -147,14 +147,7 @@ bool RtspPublisherClient::connect(const std::string& url,
     impl_->pkt = av_packet_alloc();
     impl_->audio_pkt = audio_st ? av_packet_alloc() : nullptr;
     if (!impl_->pkt || (audio_st && !impl_->audio_pkt)) {
-        avio_closep(&impl_->fmt_ctx->pb);
-        avformat_free_context(impl_->fmt_ctx);
-        impl_->fmt_ctx = nullptr;
-        impl_->video_stream = nullptr;
-        impl_->audio_stream = nullptr;
-        av_packet_free(&impl_->pkt);
-        av_packet_free(&impl_->audio_pkt);
-        connected_.store(false);
+        disconnect();
         error = "Failed to allocate reusable AVPacket";
         return false;
     }
@@ -237,9 +230,8 @@ bool RtspPublisherClient::has_audio_stream() const {
 void RtspPublisherClient::disconnect() {
     if (!impl_->fmt_ctx) return;
 
-    if (connected_.load()) {
-        av_write_trailer(impl_->fmt_ctx);
-    }
+    // Run even after a failed send: only the RTSP trailer closes its sockets.
+    av_write_trailer(impl_->fmt_ctx);
     // Close the AVIOContext explicitly before freeing the format context to avoid
     // leaking the socket/handle and interfering with a later reconnect
     if (impl_->fmt_ctx->pb && impl_->fmt_ctx->oformat &&

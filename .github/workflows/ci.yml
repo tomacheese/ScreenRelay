@@ -78,7 +78,7 @@ jobs:
 
           The build will not start until a repository maintainer approves the **`fork-pr-build`** environment.
 
-          Open the workflow run in the Actions tab and approve it.'
+          Open the [workflow run awaiting approval](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}?pr=${{ github.event.pull_request.number }}) and approve it.'
 
   approval-gate:
     name: 🔐 Fork PR approval gate

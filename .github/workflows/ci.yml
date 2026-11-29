@@ -125,21 +125,32 @@ jobs:
 
       - name: 📥 Download FFmpeg LGPL shared build
         shell: pwsh
+        env:
+          # renovate: datasource=github-releases depName=BtbN/FFmpeg-Builds versioning=regex:^autobuild-(?<major>\d{4})-(?<minor>\d{2})-(?<patch>\d{2})-(?<build>\d{2})-(?<revision>\d{2})$
+          FFMPEG_BTBN_TAG: autobuild-2026-11-29-12-41
         run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest" -UseBasicParsing
-          $asset = $release.assets |
-            Where-Object { $_.name -match '^ffmpeg-N-.*-win64-lgpl-shared\.zip$' } |
-            Select-Object -First 1
-          if (-not $asset) {
-            $asset = $release.assets |
-              Where-Object { $_.name -match 'win64-lgpl-shared\.zip$' } |
-              Select-Object -First 1
-          }
-          if (-not $asset) { throw "No win64-lgpl-shared asset found in latest BtbN FFmpeg release" }
-          $url = $asset.browser_download_url
-          Write-Host "Downloading: $($asset.name)"
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/$env:FFMPEG_BTBN_TAG" -UseBasicParsing
+          $assets = @($release.assets | Where-Object { $_.name -match '^ffmpeg-N-.*-win64-lgpl-shared\.zip$' })
+          if ($assets.Count -ne 1) { throw "Expected exactly one win64-lgpl-shared asset in $env:FFMPEG_BTBN_TAG, found $($assets.Count)" }
+          $asset = $assets[0]
+          $sumAsset = @($release.assets | Where-Object { $_.name -eq 'checksums.sha256' })
+          if ($sumAsset.Count -ne 1) { throw "checksums.sha256 not found in $env:FFMPEG_BTBN_TAG" }
+          # Manifest lines are "<sha256>  <file name>".
+          # Save to a file first: an octet-stream response would otherwise come back as byte[].
+          $sumFile = "$env:TEMP\ffmpeg-checksums.sha256"
+          Invoke-WebRequest -Uri $sumAsset[0].browser_download_url -OutFile $sumFile -UseBasicParsing
+          $sumLines = @(Get-Content -Path $sumFile |
+            Where-Object { $_ -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -eq $asset.name } |
+            ForEach-Object { ($_.Trim() -split '\s+')[0] })
+          if ($sumLines.Count -ne 1) { throw "Expected exactly one checksum line for $($asset.name), found $($sumLines.Count)" }
+          $expected = $sumLines[0]
+          Write-Host "Downloading: $($asset.name) ($env:FFMPEG_BTBN_TAG)"
           $zip = "$env:TEMP\ffmpeg-lgpl.zip"
-          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash
+          Write-Host "SHA-256 expected: $expected"
+          Write-Host "SHA-256 actual:   $actual"
+          if ($actual -ne $expected) { throw "SHA-256 mismatch for $($asset.name) in $env:FFMPEG_BTBN_TAG" }
           Expand-Archive -Path $zip -DestinationPath "$env:TEMP\ffmpeg-lgpl" -Force
           $inner = (Get-ChildItem "$env:TEMP\ffmpeg-lgpl" | Select-Object -First 1).FullName
           New-Item -ItemType Directory -Force deps\ffmpeg | Out-Null

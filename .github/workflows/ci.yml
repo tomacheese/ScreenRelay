@@ -127,7 +127,7 @@ jobs:
         shell: pwsh
         env:
           # renovate: datasource=github-releases depName=BtbN/FFmpeg-Builds versioning=regex:^autobuild-(?<major>\d{4})-(?<minor>\d{2})-(?<patch>\d{2})-(?<build>\d{2})-(?<revision>\d{2})$
-          FFMPEG_BTBN_TAG: autobuild-2026-11-29-12-41
+          FFMPEG_BTBN_TAG: autobuild-2026-11-30-12-45
         run: |
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/$env:FFMPEG_BTBN_TAG" -UseBasicParsing
           $assets = @($release.assets | Where-Object { $_.name -match '^ffmpeg-N-.*-win64-lgpl-shared\.zip$' })

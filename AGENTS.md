@@ -26,7 +26,7 @@ cmake --build build
 ./build/screen-relay.exe --config config/config.json
 ```
 
-- FFmpeg is resolved via pkg-config first (MSYS2: `pacman -S mingw-w64-x86_64-ffmpeg`), otherwise from `deps/ffmpeg/` (LGPL shared build from BtbN, avcodec >= 62).
+- FFmpeg is resolved via pkg-config first (MSYS2: `pacman -S mingw-w64-ucrt-x86_64-ffmpeg`), otherwise from `deps/ffmpeg/` (LGPL shared build from BtbN, avcodec >= 62).
 - spdlog (v1.15.1) and nlohmann/json (v3.12.0) are fetched by CMake `FetchContent`.
 - No linter or formatter is configured (no `.clang-format` / `.clang-tidy`). CI builds and runs the unit tests only.
 - Details: `docs/build.md`.
@@ -51,7 +51,7 @@ The application source is the static library `screen_relay_lib`; both the execut
 
 Unit tests use a custom runner, not a third-party framework. `tests/unit/test_main.cpp` calls each module's `run_*_tests()` in sequence, and assertions use the `VERIFY` / `VERIFY_MSG` macros in `tests/unit/test_utils.hpp`, which call `std::exit(1)` on failure (active regardless of `NDEBUG`).
 To add a test module, add its source to `tests/CMakeLists.txt` and call its `run_*_tests()` from `test_main.cpp`.
-Tests cover config loading, the state machine, back-off, metrics, monitor detection, and the audio pipeline. Capture, encoder, and RTSP paths need real Windows hardware and are not unit-tested.
+Tests cover config loading, the state machine, back-off, metrics, monitor detection, the audio pipeline, the time and audio-pts helpers, and the frame rotation helper. The capture, encoder, and RTSP paths themselves need real Windows hardware and are not unit-tested.
 
 ## Conventions
 
@@ -59,7 +59,7 @@ Tests cover config loading, the state machine, back-off, metrics, monitor detect
 - Comments explain intent and constraints, not what the code already says.
 - Failures are reported through return values / error strings and state transitions, not exceptions.
 - Commits follow Conventional Commits. CI derives the release version and changelog from commit types (`feat` → minor, `fix`/`docs`/`chore`/... → patch).
-- CI (`.github/workflows/ci.yml`) builds on `windows-latest` via MSYS2/MINGW64, runs the unit tests, packages the binary with the FFmpeg LGPL DLLs, and publishes a GitHub Release when a PR is merged to `master`.
+- CI (`.github/workflows/ci.yml`) builds on `windows-latest` via MSYS2/UCRT64, runs the unit tests, packages the binary with the FFmpeg LGPL DLLs, and publishes a GitHub Release when a PR is merged to `master`.
 - Dependency updates are handled by Renovate.
 
 ## Keep docs in sync

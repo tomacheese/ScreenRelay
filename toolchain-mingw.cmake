@@ -7,10 +7,10 @@ if(DEFINED MINGW_BIN)
 elseif(DEFINED ENV{MINGW_BIN})
     set(MINGW_BIN "$ENV{MINGW_BIN}")
 else()
-    # Default to the standard MSYS2/MinGW64 installation path.
+    # Default to the standard MSYS2/UCRT64 installation path.
     # Override via -DMINGW_BIN=<path> on the cmake command line or by setting
     # the MINGW_BIN environment variable.
-    set(MINGW_BIN "/mingw64/bin")
+    set(MINGW_BIN "/ucrt64/bin")
 endif()
 
 set(CMAKE_C_COMPILER   "${MINGW_BIN}/gcc.exe")
@@ -25,7 +25,7 @@ if(DEFINED MINGW_ROOT)
 elseif(DEFINED ENV{MINGW_ROOT})
     set(CMAKE_FIND_ROOT_PATH "$ENV{MINGW_ROOT}")
 else()
-    set(CMAKE_FIND_ROOT_PATH "/mingw64/x86_64-w64-mingw32")
+    set(CMAKE_FIND_ROOT_PATH "/ucrt64/x86_64-w64-mingw32")
 endif()
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

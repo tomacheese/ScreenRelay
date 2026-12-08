@@ -36,6 +36,17 @@ public:
     static std::vector<AudioDeviceInfo> enumerate_devices(std::string& error);
 
     /**
+     * @brief Whether the encoder can consume a mix format with the given properties.
+     * @param is_float IEEE float sample format
+     * @param is_pcm   Integer PCM sample format
+     * @param bits     Bits per sample
+     * @return true only for float32 and 16-bit PCM
+     */
+    static bool is_supported_format(bool is_float, bool is_pcm, int bits) {
+        return (is_float && bits == 32) || (is_pcm && bits == 16);
+    }
+
+    /**
      * @brief Opens the device and starts the capture thread.
      * @param config Audio settings (source / device_id are used)
      * @param error  Receives an error message on failure

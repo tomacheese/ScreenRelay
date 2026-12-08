@@ -21,6 +21,14 @@ public:
      */
     void set_state(int monitor_number, const std::string& state);
 
+    /**
+     * @brief Erases every statistic of a monitor so it no longer appears in the metrics or health files.
+     *
+     * Does nothing if the monitor has no entry. Call it only after the monitor's pipeline has
+     * stopped, because a stopping pipeline still writes its state.
+     */
+    void remove_monitor(int monitor_number);
+
     /** @brief Sets the video resolution in pixels. */
     void set_resolution(int monitor_number, int w, int h);
 

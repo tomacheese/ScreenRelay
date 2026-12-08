@@ -55,8 +55,7 @@ bool AudioEncoderController::init(const AudioConfig& config, int in_sample_rate,
 
     impl_->in_sample_rate = in_sample_rate;
     impl_->in_channels    = in_channels;
-    // WASAPI shared-mode mix formats are normally IEEE float32; anything else
-    // (some capture devices) is assumed to be int16 PCM.
+    // The capture side only accepts float32 and int16 PCM, so non-float means int16.
     impl_->in_sample_fmt  = in_is_float ? AV_SAMPLE_FMT_FLT : AV_SAMPLE_FMT_S16;
 
     impl_->codec = avcodec_find_encoder(AV_CODEC_ID_AAC);

@@ -160,8 +160,7 @@ struct AudioCodecInfo {
 struct RtspConfig {
     std::string base_url;                           ///< Base URL of the RTSP server (rtsp://host:port)
     std::string path_pattern = "/live/screen{n}";   ///< Stream path pattern ({n} is replaced by the monitor number)
-    int connect_timeout_ms          = 5000;          ///< Connect timeout (ms)
-    int send_timeout_ms             = 5000;          ///< Send timeout (ms)
+    int connect_timeout_ms          = 5000;          ///< RTSP connect timeout (ms); also bounds each send wait
     int reconnect_delay_ms          = 1000;          ///< Initial reconnect delay (ms)
     int reconnect_max_delay_ms      = 30000;         ///< Maximum reconnect delay (ms)
     float reconnect_backoff_multiplier = 2.0f;       ///< Backoff multiplier

@@ -25,6 +25,11 @@ void MetricsStore::set_state(int monitor_number, const std::string& state) {
     get_stats(monitor_number).state = state;
 }
 
+void MetricsStore::remove_monitor(int monitor_number) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    stats_.erase(monitor_number);
+}
+
 void MetricsStore::set_resolution(int monitor_number, int w, int h) {
     std::lock_guard<std::mutex> lk(mutex_);
     auto& s = get_stats(monitor_number);

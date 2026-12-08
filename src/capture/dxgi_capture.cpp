@@ -11,8 +11,10 @@ extern "C" {
 }
 
 #include "capture/dxgi_capture.hpp"
+#include "capture/frame_rotate.hpp"
 #include <cstring>
 #include <string>
+#include <vector>
 
 /** Implementation details (Pimpl) so D3D11/DXGI types stay out of the header. */
 struct DxgiCaptureBackend::Impl {
@@ -21,9 +23,12 @@ struct DxgiCaptureBackend::Impl {
     IDXGIOutputDuplication*   duplication    = nullptr;
     ID3D11Texture2D*          staging_tex    = nullptr;  ///< CPU-readable staging texture
     SwsContext*               sws_ctx        = nullptr;  ///< Non-null only when scaling is needed
-    int     physical_width  = 0;   ///< Physical (desktop) width
-    int     physical_height = 0;   ///< Physical (desktop) height
-    uint64_t frame_seq      = 0;
+    int     physical_width  = 0;   ///< Width of the upright desktop image (after rotation)
+    int     physical_height = 0;   ///< Height of the upright desktop image (after rotation)
+    int     texture_width   = 0;   ///< Width of the duplicated texture (ModeDesc, before rotation)
+    int     texture_height  = 0;   ///< Height of the duplicated texture (ModeDesc, before rotation)
+    int     rotation_degrees = 0;  ///< Clockwise rotation that makes the duplicated texture upright
+    std::vector<uint8_t> rotated;  ///< Scratch buffer for the rotated CPU frame
 
     /**
      * @brief Texture pool for the GPU zero-copy path.
@@ -188,6 +193,19 @@ std::optional<FrameBuffer> DxgiCaptureBackend::acquire_frame(int timeout_ms) {
     const int phys_w = impl_->physical_width;
     const int phys_h = impl_->physical_height;
 
+    // Everything below works on the upright image: `pixels` / `pitch` point at the mapped
+    // texture, or at the rotated copy when the display is rotated.
+    const uint8_t* pixels = static_cast<const uint8_t*>(mapped.pData);
+    UINT           pitch  = mapped.RowPitch;
+    if (impl_->rotation_degrees != 0) {
+        impl_->rotated.resize(static_cast<size_t>(phys_w) * static_cast<size_t>(phys_h) * 4u);
+        frame_rotate::rotate_clockwise(pixels, mapped.RowPitch,
+                                       impl_->texture_width, impl_->texture_height,
+                                       impl_->rotation_degrees, impl_->rotated.data());
+        pixels = impl_->rotated.data();
+        pitch  = static_cast<UINT>(phys_w) * 4u;
+    }
+
     if (impl_->sws_ctx) {
         FrameBuffer fb;
         fb.width  = static_cast<uint32_t>(logical_width_);
@@ -195,8 +213,8 @@ std::optional<FrameBuffer> DxgiCaptureBackend::acquire_frame(int timeout_ms) {
         fb.format = PixelFormat::BGRA;
         fb.data.resize(static_cast<size_t>(logical_width_) * static_cast<size_t>(logical_height_) * 4u);
 
-        const uint8_t* src_data[1] = { static_cast<const uint8_t*>(mapped.pData) };
-        int            src_stride[1] = { static_cast<int>(mapped.RowPitch) };
+        const uint8_t* src_data[1] = { pixels };
+        int            src_stride[1] = { static_cast<int>(pitch) };
 
         uint8_t* dst_data[1]  = { fb.data.data() };
         int      dst_stride[1] = { logical_width_ * 4 };
@@ -220,15 +238,15 @@ std::optional<FrameBuffer> DxgiCaptureBackend::acquire_frame(int timeout_ms) {
 
         // RowPitch may be padded beyond width*4, in which case copy row by row.
         const size_t row_bytes = static_cast<size_t>(phys_w) * 4u;
-        const uint8_t* src = static_cast<const uint8_t*>(mapped.pData);
+        const uint8_t* src = pixels;
         uint8_t*       dst = fb.data.data();
 
-        if (mapped.RowPitch == static_cast<UINT>(phys_w * 4)) {
+        if (pitch == static_cast<UINT>(phys_w * 4)) {
             std::memcpy(dst, src, fb.data.size());
         } else {
             for (int row = 0; row < phys_h; ++row) {
                 std::memcpy(dst + row * row_bytes,
-                            src + row * mapped.RowPitch,
+                            src + row * pitch,
                             row_bytes);
             }
         }
@@ -320,9 +338,10 @@ void* DxgiCaptureBackend::gpu_device() const {
     return impl_->device;
 }
 
-/** Returns false when sws_ctx exists, since GPU-side scaling is not implemented. */
+/** Returns false when sws_ctx exists or the display is rotated: neither is implemented on the GPU. */
 bool DxgiCaptureBackend::supports_zero_copy() const {
-    return impl_->device != nullptr && impl_->sws_ctx == nullptr;
+    return impl_->device != nullptr && impl_->sws_ctx == nullptr &&
+           impl_->rotation_degrees == 0;
 }
 
 void DxgiCaptureBackend::set_zero_copy_mode(bool enabled) {
@@ -424,8 +443,21 @@ bool DxgiCaptureBackend::find_and_init(HMONITOR hmonitor) {
 
                 DXGI_OUTDUPL_DESC dup_desc{};
                 impl_->duplication->GetDesc(&dup_desc);
-                impl_->physical_width  = static_cast<int>(dup_desc.ModeDesc.Width);
-                impl_->physical_height = static_cast<int>(dup_desc.ModeDesc.Height);
+                impl_->texture_width  = static_cast<int>(dup_desc.ModeDesc.Width);
+                impl_->texture_height = static_cast<int>(dup_desc.ModeDesc.Height);
+
+                // Making the duplicated texture upright is the client's job. ROTATE90 and
+                // ROTATE270 are taken as the clockwise angle to apply; swap them if a rotated
+                // display shows up upside down.
+                switch (dup_desc.Rotation) {
+                case DXGI_MODE_ROTATION_ROTATE90:  impl_->rotation_degrees = 90;  break;
+                case DXGI_MODE_ROTATION_ROTATE180: impl_->rotation_degrees = 180; break;
+                case DXGI_MODE_ROTATION_ROTATE270: impl_->rotation_degrees = 270; break;
+                default:                           impl_->rotation_degrees = 0;   break;
+                }
+                const bool swapped = frame_rotate::swaps_dimensions(impl_->rotation_degrees);
+                impl_->physical_width  = swapped ? impl_->texture_height : impl_->texture_width;
+                impl_->physical_height = swapped ? impl_->texture_width  : impl_->texture_height;
 
                 // Staging texture for CPU readback.
                 D3D11_TEXTURE2D_DESC tex_desc{};

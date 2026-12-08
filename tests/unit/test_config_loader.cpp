@@ -282,6 +282,20 @@ static void test_audio_disabled_skips_validation() {
     printf("[PASS] test_audio_disabled_skips_validation\n");
 }
 
+static void test_removed_send_timeout_key_is_ignored() {
+    const std::string json = R"({
+      "rtsp": { "base_url": "rtsp://localhost:8554", "send_timeout_ms": 5000 }
+    })";
+    auto path = write_temp_config(json);
+    AppConfig cfg;
+    std::string err;
+    bool ok = ConfigLoader::load(path, cfg, err);
+    cleanup(path);
+    VERIFY_MSG(ok, "A config that still has the removed send_timeout_ms key should load");
+    VERIFY(cfg.rtsp.connect_timeout_ms == 5000);
+    printf("[PASS] test_removed_send_timeout_key_is_ignored\n");
+}
+
 /**
  * @brief Tests ConfigLoader.
  * @return 0 on success (a failing VERIFY exits with status 1)
@@ -289,6 +303,7 @@ static void test_audio_disabled_skips_validation() {
 int run_config_loader_tests() {
     printf("=== Config Loader Tests ===\n");
     test_load_minimal_valid();
+    test_removed_send_timeout_key_is_ignored();
     test_load_all_sections();
     test_missing_file();
     test_invalid_json();

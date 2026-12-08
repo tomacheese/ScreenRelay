@@ -18,7 +18,7 @@ if(NOT FFMPEG_FOUND)
     if(NOT EXISTS "${FFMPEG_ROOT}/include")
         message(FATAL_ERROR
             "FFmpeg not found.\n"
-            "  MSYS2: pacman -S mingw-w64-x86_64-ffmpeg\n"
+            "  MSYS2: pacman -S mingw-w64-ucrt-x86_64-ffmpeg\n"
             "  Manual: set -DFFMPEG_ROOT=<path>")
     endif()
     set(FFMPEG_INCLUDE_DIRS "${FFMPEG_ROOT}/include")

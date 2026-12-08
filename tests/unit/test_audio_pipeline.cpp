@@ -1,4 +1,5 @@
 #include <cstdio>
+#include "audio/audio_capture.hpp"
 #include "audio/audio_pipeline.hpp"
 #include "test_utils.hpp"
 
@@ -72,6 +73,17 @@ int run_audio_pipeline_tests() {
         pipeline.unsubscribe(sub2);
         VERIFY(!pipeline.is_running());
         printf("[PASS] AudioPipeline subscribe / unsubscribe works\n");
+    }
+
+    {
+        // Only float32 and int16 PCM mix formats are consumable by the encoder
+        VERIFY(WasapiAudioCapture::is_supported_format(true, false, 32));
+        VERIFY(WasapiAudioCapture::is_supported_format(false, true, 16));
+        VERIFY(!WasapiAudioCapture::is_supported_format(false, true, 24));
+        VERIFY(!WasapiAudioCapture::is_supported_format(false, true, 32));
+        VERIFY(!WasapiAudioCapture::is_supported_format(true, false, 64));
+        VERIFY(!WasapiAudioCapture::is_supported_format(false, false, 16));
+        printf("[PASS] is_supported_format accepts only float32 and int16 PCM\n");
     }
 
     return 0;

@@ -125,7 +125,7 @@ private:
     std::shared_ptr<AudioPipeline>         audio_pipeline_;  ///< Shared audio pipeline (nullptr if audio is off)
     std::shared_ptr<AudioSubscriberQueue>  audio_queue_;     ///< This pipeline's audio subscription (nullptr if audio is off)
     int64_t audio_stream_start_us_ = 0;   ///< Base time for audio pts recomputation (RTCP SR NTP base)
-    int64_t last_audio_pts_        = -1;  ///< Last audio pts sent (keeps pts strictly increasing)
+    time_utils::AudioPtsMapper audio_pts_;  ///< Audio pts mapping for the current connection
 
     StateMachine  state_machine_;              ///< Pipeline state machine
     std::thread   pipeline_thread_;            ///< Pipeline thread

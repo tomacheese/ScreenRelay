@@ -107,7 +107,9 @@ screen-relay captures every connected monitor with the Windows DXGI Desktop Dupl
 [RTSP RTP/TCP → MediaMTX]
 ```
 
-When the preferred codec is NVENC and the capture backend reports zero-copy support (physical resolution equals logical resolution, so no scaling), `EncoderController` tries to set up a GPU zero-copy path through a D3D11VA hardware frame context. If it succeeds, the captured texture goes straight to NVENC and the CPU readback and `sws_scale` steps are skipped; otherwise the CPU path above is used.
+When the preferred codec is NVENC and the capture backend reports zero-copy support (physical resolution equals logical resolution, so no scaling, and the display is not rotated), `EncoderController` tries to set up a GPU zero-copy path through a D3D11VA hardware frame context. If it succeeds, the captured texture goes straight to NVENC and the CPU readback and `sws_scale` steps are skipped; otherwise the CPU path above is used.
+
+A rotated display (90, 180 or 270 degrees) is made upright on the CPU path before scaling, so the published video is upright and its width and height are swapped for 90 and 270 degrees. The GPU zero-copy path is not used for a rotated display.
 
 DXGI only delivers a frame when the screen changes, so the pipeline re-encodes the last frame at the configured `fps` (a "freeze frame") to keep the stream alive.
 
@@ -201,7 +203,7 @@ ScreenPipeline(1)    ScreenPipeline(2)   ...
 
 ### Audio pts recalculation
 
-Because the audio pipeline is shared by all monitors, `EncodedPacket` carries `capture_timestamp_us` (absolute capture time, UNIX epoch) instead of a pts relative to a single stream. Each `ScreenPipeline` recomputes a connection-specific pts from `capture_timestamp_us` just before sending, using its own RTSP connection start time (`connect_wallclock_us`, the same base as the video `start_time_realtime`). This keeps the RTCP SR NTP-to-RTP mapping consistent between video and audio.
+Because the audio pipeline is shared by all monitors, `EncodedPacket` carries `capture_timestamp_us` (absolute capture time, UNIX epoch) instead of a pts relative to a single stream. Each `ScreenPipeline` maps the first audio packet of a connection to a pts from its `capture_timestamp_us`, using its own RTSP connection start time (`connect_wallclock_us`, the same base as the video `start_time_realtime`), and every later packet keeps the encoder's sample-based spacing from that anchor (`time_utils::AudioPtsMapper`). Packets queued before a connection is made are discarded so the anchor is a fresh packet. This keeps the RTCP SR NTP-to-RTP mapping consistent between video and audio and gives audio pts exactly one AAC frame apart. Audio and video clock drift is not corrected.
 
 ### Failure handling
 

@@ -152,12 +152,6 @@ bool RtspPublisherClient::connect(const std::string& url,
         return false;
     }
 
-    // Write timeout (applies after the header) so av_interleaved_write_frame cannot block forever
-    if (impl_->fmt_ctx->pb)
-        av_opt_set_int(impl_->fmt_ctx->pb, "rw_timeout",
-                       static_cast<int64_t>(config.send_timeout_ms) * 1000,
-                       AV_OPT_SEARCH_CHILDREN);
-
     return true;
 }
 

@@ -24,7 +24,6 @@
     "base_url": "rtsp://192.168.0.100:8554",
     "path_pattern": "/screen{n}",
     "connect_timeout_ms": 5000,
-    "send_timeout_ms": 5000,
     "reconnect_delay_ms": 1000,
     "reconnect_max_delay_ms": 30000,
     "reconnect_backoff_multiplier": 2.0

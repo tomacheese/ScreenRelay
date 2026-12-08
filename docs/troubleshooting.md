@@ -71,7 +71,7 @@ The `message` field ends with the last DXGI error (for example `DuplicateOutput 
 
 ### `FIRST_FRAME_TIMEOUT`
 
-Capture was initialized, but no first frame arrived within `capture.frame_timeout_ms` × 100 (10 seconds with the default 100 ms).
+Capture was initialized, but no first frame arrived within `max(capture.frame_timeout_ms × 100, 5000)` ms (10 seconds with the default 100 ms; never less than 5 seconds, so `frame_timeout_ms: 0` still waits).
 The pipeline enters `FATAL` and is recreated by the supervisor.
 Check for DRM-protected content on that monitor, a stuck GPU driver, or another process capturing the output.
 
@@ -163,7 +163,7 @@ Sending a packet failed while streaming, or the audio packet could not be sent.
 For video, the pipeline enters `RECONNECTING` and `rtsp_errors` is incremented.
 
 - **Insufficient bandwidth**: lower `encoder.bitrate_kbps`.
-- **Timeouts**: increase `rtsp.send_timeout_ms` (default 5000 ms).
+- **Timeouts**: increase `rtsp.connect_timeout_ms` (default 5000 ms), which also bounds each send wait.
 - **Unstable network**: use a wired connection.
 - **Server side**: check the MediaMTX log, and increase its write queue (`writeQueueSize`, `readBufferCount` in older versions).
 

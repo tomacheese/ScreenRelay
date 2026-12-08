@@ -49,7 +49,6 @@ Other command-line options:
     "base_url": "rtsp://192.168.0.100:8554",
     "path_pattern": "/screen{n}",
     "connect_timeout_ms": 5000,
-    "send_timeout_ms": 5000,
     "reconnect_delay_ms": 1000,
     "reconnect_max_delay_ms": 30000,
     "reconnect_backoff_multiplier": 2.0
@@ -99,7 +98,7 @@ Screen capture backend settings.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `backend` | string | `"dxgi"` | Capture backend. Only `"dxgi"` is currently supported |
-| `frame_timeout_ms` | integer | `100` | Timeout in milliseconds for `AcquireNextFrame()`. `0` returns immediately |
+| `frame_timeout_ms` | integer | `100` | Timeout in milliseconds for `AcquireNextFrame()`. `0` returns immediately. The wait for the first frame of a pipeline is `max(frame_timeout_ms × 100, 5000)` ms |
 
 ### Validation
 
@@ -150,8 +149,7 @@ RTSP publishing settings.
 |---|---|---|---|
 | `base_url` | string | (required) | Base URL of the RTSP server (e.g. `rtsp://192.168.0.100:8554`) |
 | `path_pattern` | string | `"/live/screen{n}"` | Stream path pattern. `{n}` is replaced with the monitor number. See the note below about the default |
-| `connect_timeout_ms` | integer | `5000` | RTSP connect timeout (ms) |
-| `send_timeout_ms` | integer | `5000` | RTP packet send timeout (ms) |
+| `connect_timeout_ms` | integer | `5000` | RTSP connect timeout (ms). FFmpeg also applies it to every send wait while streaming, so it bounds both connect and send |
 | `reconnect_delay_ms` | integer | `1000` | Initial reconnect delay (ms) |
 | `reconnect_max_delay_ms` | integer | `30000` | Maximum reconnect delay (ms). Upper bound of the exponential backoff |
 | `reconnect_backoff_multiplier` | float | `2.0` | Exponential backoff multiplier |
@@ -202,7 +200,6 @@ The `reconnecting` log event records each attempt number and delay, and `reconne
 
 - `base_url` must start with `rtsp://`
 - `connect_timeout_ms` must be greater than 0
-- `send_timeout_ms` must be greater than 0
 - `reconnect_delay_ms` must be greater than 0
 - `reconnect_max_delay_ms` must be greater than 0 and at least `reconnect_delay_ms`
 - `reconnect_backoff_multiplier` must be 1.0 or greater

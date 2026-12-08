@@ -38,7 +38,6 @@ static void parse_rtsp(const json& j, RtspConfig& cfg) {
     if (j.contains("base_url"))                    cfg.base_url                    = j["base_url"].get<std::string>();
     if (j.contains("path_pattern"))                cfg.path_pattern                = j["path_pattern"].get<std::string>();
     if (j.contains("connect_timeout_ms"))          cfg.connect_timeout_ms          = j["connect_timeout_ms"].get<int>();
-    if (j.contains("send_timeout_ms"))             cfg.send_timeout_ms             = j["send_timeout_ms"].get<int>();
     if (j.contains("reconnect_delay_ms"))          cfg.reconnect_delay_ms          = j["reconnect_delay_ms"].get<int>();
     if (j.contains("reconnect_max_delay_ms"))      cfg.reconnect_max_delay_ms      = j["reconnect_max_delay_ms"].get<int>();
     if (j.contains("reconnect_backoff_multiplier"))
@@ -127,10 +126,6 @@ bool ConfigLoader::load(const std::string& path, AppConfig& out, std::string& er
 
     if (out.rtsp.connect_timeout_ms <= 0) {
         error = "rtsp.connect_timeout_ms must be positive";
-        return false;
-    }
-    if (out.rtsp.send_timeout_ms <= 0) {
-        error = "rtsp.send_timeout_ms must be positive";
         return false;
     }
 

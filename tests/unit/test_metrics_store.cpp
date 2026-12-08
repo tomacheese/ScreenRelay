@@ -244,12 +244,55 @@ static void test_save_replace_failure_cleans_tmp() {
     printf("[PASS] test_save_replace_failure_cleans_tmp\n");
 }
 
+static nlohmann::json read_health(const MetricsStore& ms, const std::string& path) {
+    TempFileGuard guard(path);
+    VERIFY_MSG(ms.save_health(path), "save_health should succeed");
+    std::ifstream f(path);
+    nlohmann::json j;
+    f >> j;
+    return j;
+}
+
+static void test_remove_monitor_drops_stale_entry() {
+    MetricsStore ms;
+    ms.set_state(1, "STREAMING");
+    ms.set_state(2, "STOPPING");
+
+    auto before = read_health(ms, "test_health_remove_before_tmp.json");
+    VERIFY_MSG(before["healthy"] == false, "STOPPING monitor makes health unhealthy");
+
+    ms.remove_monitor(2);
+    auto after = read_health(ms, "test_health_remove_after_tmp.json");
+    VERIFY_MSG(!after["monitors"].contains("2"), "Removed monitor must not be listed");
+    VERIFY_MSG(after["monitors"].contains("1"), "Other monitors must stay");
+    VERIFY_MSG(after["healthy"] == true, "Health reflects only the remaining monitors");
+
+    printf("[PASS] test_remove_monitor_drops_stale_entry\n");
+}
+
+static void test_remove_monitor_unknown_and_last() {
+    MetricsStore ms;
+    ms.set_state(1, "STREAMING");
+    ms.remove_monitor(7);
+    auto unchanged = read_health(ms, "test_health_remove_unknown_tmp.json");
+    VERIFY_MSG(unchanged["monitors"].contains("1"), "Removing an unknown monitor is a no-op");
+
+    ms.remove_monitor(1);
+    auto empty = read_health(ms, "test_health_remove_last_tmp.json");
+    VERIFY_MSG(empty["monitors"].empty(), "No monitors remain");
+    VERIFY_MSG(empty["healthy"] == false, "No monitors is unhealthy");
+
+    printf("[PASS] test_remove_monitor_unknown_and_last\n");
+}
+
 /**
  * @brief Tests MetricsStore.
  * @return 0 on success (a failing VERIFY exits with status 1)
  */
 int run_metrics_tests() {
     printf("=== Metrics Store Tests ===\n");
+    test_remove_monitor_drops_stale_entry();
+    test_remove_monitor_unknown_and_last();
     test_set_and_save_metrics();
     test_multiple_monitors();
     test_health_streaming_is_healthy();

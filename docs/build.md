@@ -21,7 +21,7 @@ spdlog (v1.15.1) and nlohmann/json (v3.12.0) are downloaded automatically by CMa
 
 CMake looks for FFmpeg in this order:
 
-1. pkg-config (`libavcodec libavformat libavutil libswscale libswresample`). On MSYS2: `pacman -S mingw-w64-x86_64-ffmpeg`.
+1. pkg-config (`libavcodec libavformat libavutil libswscale libswresample`). On MSYS2: `pacman -S mingw-w64-ucrt-x86_64-ffmpeg`.
 2. `deps/ffmpeg/` (or the path given by `-DFFMPEG_ROOT=<path>`).
 
 For option 2, place an LGPL shared build of FFmpeg in `deps/ffmpeg/`. Prebuilt binaries are available from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases): download a `*-win64-lgpl-shared*.zip` and extract its contents (`bin/`, `include/`, `lib/`) into `deps/ffmpeg/`.
@@ -59,7 +59,7 @@ cmake -B build -G Ninja \
 
 For a debug build, use `-DCMAKE_BUILD_TYPE=Debug`. `BUILD_TESTS` defaults to `ON`.
 
-`toolchain-mingw.cmake` expects the MinGW compilers in `/mingw64/bin` (the MSYS2 MINGW64 default). Override with `-DMINGW_BIN=<path>` (and `-DMINGW_ROOT=<path>` for the find root), or with the `MINGW_BIN` / `MINGW_ROOT` environment variables.
+`toolchain-mingw.cmake` expects the MinGW compilers in `/ucrt64/bin` (the MSYS2 UCRT64 default). Override with `-DMINGW_BIN=<path>` (and `-DMINGW_ROOT=<path>` for the find root), or with the `MINGW_BIN` / `MINGW_ROOT` environment variables.
 
 ---
 
@@ -96,7 +96,7 @@ FFmpeg's DLLs must be findable at run time. Copy them next to the executable:
 cp deps/ffmpeg/bin/*.dll build/
 ```
 
-When FFmpeg comes from MSYS2 (pkg-config), the DLLs are already in `/mingw64/bin`. Release packages (built by CI) also bundle `libwinpthread-1.dll` and `THIRD_PARTY_LICENSES.md`.
+When FFmpeg comes from MSYS2 (pkg-config), the DLLs are already in `/ucrt64/bin`. Release packages (built by CI) also bundle `libwinpthread-1.dll` and `THIRD_PARTY_LICENSES.md`.
 
 ---
 

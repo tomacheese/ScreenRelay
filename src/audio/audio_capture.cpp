@@ -174,6 +174,24 @@ bool WasapiAudioCapture::init(const AudioConfig& config, std::string& error) {
         return false;
     }
 
+    // The encoder only understands float32 and int16 input; reject anything else here instead
+    // of feeding it misinterpreted samples.
+    const WORD format_tag = impl_->mix_format->wFormatTag;
+    const int  bits       = impl_->mix_format->wBitsPerSample;
+    DWORD sub_format = format_tag;
+    if (format_tag == WAVE_FORMAT_EXTENSIBLE) {
+        auto* ext = reinterpret_cast<WAVEFORMATEXTENSIBLE*>(impl_->mix_format);
+        sub_format = ext->SubFormat.Data1;
+    }
+    const bool is_float = (sub_format == WAVE_FORMAT_IEEE_FLOAT);
+    const bool is_pcm   = (sub_format == WAVE_FORMAT_PCM);
+    if (!is_supported_format(is_float, is_pcm, bits)) {
+        error = "Unsupported audio mix format: tag=" + std::to_string(format_tag) +
+                ", subformat=" + std::to_string(sub_format) +
+                ", bits=" + std::to_string(bits) + " (only float32 and int16 PCM are supported)";
+        return false;
+    }
+
     DWORD stream_flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
     if (is_loopback) stream_flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
 
@@ -209,11 +227,7 @@ bool WasapiAudioCapture::init(const AudioConfig& config, std::string& error) {
     sample_rate_     = static_cast<int>(impl_->mix_format->nSamplesPerSec);
     channels_        = impl_->mix_format->nChannels;
     bits_per_sample_ = impl_->mix_format->wBitsPerSample;
-    is_float_        = (impl_->mix_format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT);
-    if (impl_->mix_format->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
-        auto* ext = reinterpret_cast<WAVEFORMATEXTENSIBLE*>(impl_->mix_format);
-        is_float_ = (ext->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT);
-    }
+    is_float_        = is_float;
 
     hr = impl_->audio_client->Start();
     if (FAILED(hr)) {

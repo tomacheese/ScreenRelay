@@ -135,11 +135,11 @@ bool ScreenPipeline::do_init_and_capture() {
     }
 
     // Wait for the first frame to learn the actual resolution. It can be slow
-    // under load, hence the generous timeout (frame_timeout_ms * 100).
+    // under load, hence the generous timeout.
     FrameBuffer buf;
     FrameMeta   meta;
     bool got_frame = frame_pump_->wait_pop(buf, meta,
-                                            config_.capture.frame_timeout_ms * 100);
+                                            time_utils::first_frame_wait_ms(config_.capture.frame_timeout_ms));
     if (!got_frame) {
         log_->log_error("FIRST_FRAME_TIMEOUT",
                         "Timeout waiting for first frame from monitor "
@@ -234,7 +234,12 @@ bool ScreenPipeline::do_connect() {
     if (has_audio) {
         audio_info = audio_pipeline_->get_codec_info();
         audio_stream_start_us_ = connect_wallclock_us;
-        last_audio_pts_        = -1;
+        audio_pts_.reset();
+        // Packets queued before connect predate the base and would anchor the audio pts late.
+        if (audio_queue_) {
+            EncodedPacket stale;
+            while (audio_queue_->try_pop(stale)) {}
+        }
     }
 
     for (const auto& url : urls) {
@@ -324,13 +329,9 @@ void ScreenPipeline::do_streaming_loop() {
             EncodedPacket apkt;
             constexpr int kMaxAudioPacketsPerLoop = 16;
             for (int i = 0; i < kMaxAudioPacketsPerLoop && audio_queue_->try_pop(apkt); ++i) {
-                // Convert the absolute capture time to samples since this
-                // connection's NTP base (audio_stream_start_us_); keep pts strictly increasing.
-                int64_t rel_us = apkt.capture_timestamp_us - audio_stream_start_us_;
-                if (rel_us < 0) rel_us = 0;
-                int64_t pts = (rel_us * apkt.time_base_den) / 1000000LL;
-                if (pts <= last_audio_pts_) pts = last_audio_pts_ + 1;
-                last_audio_pts_ = pts;
+                const int64_t pts = audio_pts_.map(apkt.capture_timestamp_us,
+                                                   audio_stream_start_us_, apkt.pts,
+                                                   apkt.time_base_den);
                 apkt.pts = pts;
                 apkt.dts = pts;
 
@@ -492,7 +493,7 @@ void ScreenPipeline::do_reconnect() {
         if (has_audio) {
             audio_info = audio_pipeline_->get_codec_info();
             audio_stream_start_us_ = codec_info.stream_start_us;
-            last_audio_pts_        = -1;
+            audio_pts_.reset();
         }
 
         bool all_ok = true;
@@ -836,6 +837,16 @@ void MonitorSupervisor::apply_monitor_changes(
                     it->second->notify_resized(mi.logical_width, mi.logical_height);
                 }
             }
+        }
+    }
+
+    // Every stopped pipeline has been destroyed by now, so nothing can write to a stale entry
+    // anymore. A number that a live pipeline took over (renumbering) must stay.
+    std::set<int> live_numbers;
+    for (const auto& [id, pipeline] : pipelines_) live_numbers.insert(pipeline->number());
+    for (const auto& lm : last_monitors_) {
+        if (live_numbers.find(lm.number) == live_numbers.end()) {
+            metrics_->remove_monitor(lm.number);
         }
     }
 

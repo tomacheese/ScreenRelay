@@ -40,5 +40,6 @@
     "monitor_check_interval_ms": 1000,
     "shutdown_grace_ms": 3000,
     "emit_metrics_interval_ms": 1000
-  }
+  },
+  "scaled_outputs": []
 }

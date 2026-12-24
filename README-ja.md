@@ -6,6 +6,7 @@ DXGI Desktop Duplication API で接続中の全モニターをキャプチャし
 
 - **マルチモニターキャプチャ** — 接続されている各ディスプレイを個別の RTSP ストリームとして配信（`/screen1`、`/screen2`、…）
 - **プライマリモニターエイリアス** — `/screen0` は常にプライマリモニターを指す（注: 組み込みの `rtsp.path_pattern` 既定値は `/live/screen{n}` で、サンプル設定では `/screen{n}` を指定しています）
+- **縮小出力** — 元解像度のストリームに加えて、モニターの縮小版（例: `/screen0/1080p`）を任意で配信
 - **ハードウェア H.264 エンコード** — NVIDIA NVENC 優先、`h264_mf`（Windows Media Foundation）、`libx264` の順で自動フォールバック
 - **動的モニター検出** — 再起動なしでモニターの接続・切断・解像度変更をランタイムで処理
 - **自動再接続** — DXGI・エンコーダー・RTSP 障害時のエクスポネンシャルバックオフ。モニターの電源サイクル後も自己回復
@@ -142,6 +143,19 @@ screen-relay.exe --help
 ```
 
 `{n}` はモニター番号（1、2、3、…）に置き換えられます。プライマリモニターには `/screen0` のエイリアスも付与されます。
+
+### 縮小出力
+
+`scaled_outputs` を追加すると、モニターの縮小版を `<モニターのパス>/{height}p` に配信します。
+
+```json
+"scaled_outputs": [
+  { "monitor": "primary", "height": 1080, "bitrate_kbps": 4000 },
+  { "monitor": "all", "height": 720 }
+]
+```
+
+詳しい規則は [`docs/configuration.md`](docs/configuration.md#scaled_outputs-array) を参照してください。
 
 ## ディレクトリ構成
 

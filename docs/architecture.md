@@ -70,6 +70,7 @@ screen-relay captures every connected monitor with the Windows DXGI Desktop Dupl
 | Capture backend | `DxgiCaptureBackend` | Screen capture through the DXGI Desktop Duplication API |
 | Capture queue | `FramePump` | Runs the capture thread; bounded queue of at most 4 frames |
 | Encoder | `EncoderController` | FFmpeg H.264 encoding (NVENC / h264_mf / libx264); swscale BGRA→YUV on the CPU path |
+| Scaled output | `ScaledOutputWorker` | Resizes, encodes and publishes one scaled output on its own thread |
 | RTSP client | `RtspPublisherClient` | FFmpeg RTSP ANNOUNCE + SETUP + RECORD, RTP packet sending |
 | Metrics | `MetricsStore` | Thread-safe counters; writes `health.json` / `metrics.json` |
 | Logging | `LogSink` | spdlog-based JSON Lines log (file + console) |
@@ -136,6 +137,8 @@ Main thread (MonitorSupervisor::run)
     ├── State machine loop
     │   └── Each state handler runs synchronously
     │
+    ├── ScaledOutputWorker threads (one per active scaled output)
+    │
     └── Capture thread (FramePump)
         └── Polls DxgiCaptureBackend::acquire_frame()
             → pushes FrameBuffers into the queue
@@ -162,6 +165,24 @@ avcodec_find_encoder("h264_nvenc")
 ```
 
 If every codec fails, the pipeline transitions to `FATAL` (see [state-machine.md](./state-machine.md)).
+
+---
+
+## Scaled outputs
+
+Each `scaled_outputs` entry that downscales a monitor runs as a `ScaledOutputWorker` with its own thread, encoder and RTSP client, so a slow or broken output does not block the main stream.
+
+```text
+ScreenPipeline ──▶ EncoderController ──▶ main RTSP client(s)
+      │
+      │ same frame (shared, not copied), same PTS origin, same audio packets
+      ▼
+ScaledOutputWorker ──▶ EncoderController (swscale resize + encode) ──▶ /screen0/1080p
+```
+
+Scaled encoders always take CPU frames. While a monitor with an active scaled output uses the GPU zero-copy path, the capture backend also reads each frame back to CPU memory; the main encoder still uses the texture.
+
+The video queue of a worker holds two frames and drops the oldest when full. Workers are created whenever the main RTSP clients connect and destroyed whenever they disconnect.
 
 ---
 

@@ -65,7 +65,8 @@ Other command-line options:
     "monitor_check_interval_ms": 1000,
     "shutdown_grace_ms": 3000,
     "emit_metrics_interval_ms": 1000
-  }
+  },
+  "scaled_outputs": []
 }
 ```
 
@@ -256,3 +257,47 @@ Runtime behavior settings.
 
 - `monitor_check_interval_ms` and `emit_metrics_interval_ms` must be greater than 0
 - `shutdown_grace_ms` must be 0 or greater (the loader's error message says "positive", but `0` is accepted)
+
+---
+
+## `scaled_outputs` array
+
+Optional downscaled copies of a monitor's stream, published in addition to the native-resolution stream. When the key is absent or the array is empty, nothing extra is published.
+
+```json
+"scaled_outputs": [
+  { "monitor": "primary", "height": 1080, "bitrate_kbps": 4000 },
+  { "monitor": "primary", "height": 720 },
+  { "monitor": 2, "height": 720 }
+]
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `monitor` | `"primary"`, `"all"` or integer | (required) | `"primary"`: the current primary monitor. `"all"`: every connected monitor, including ones connected later. An integer: the monitor with that `{n}` |
+| `height` | integer | (required) | Target height in pixels |
+| `bitrate_kbps` | integer | `encoder.bitrate_kbps` | Bitrate of this output |
+
+All other encoder settings are those of the `encoder` section.
+
+### Paths
+
+The path is the monitor's `path_pattern` path plus `/{height}p`. A `"primary"` entry uses the primary alias (`/screen0/1080p`); integer and `"all"` entries use the monitor's own number (`/screen2/720p`), also on the primary monitor.
+
+### Size
+
+- The width follows the source aspect ratio (after display rotation), rounded to an even number.
+- An odd `height` is encoded one pixel lower; the path keeps the configured value (`/721p`).
+- There is no upscaling: an output whose `height` is not below the source height is skipped, and resumes if a later resolution change makes the source taller.
+
+### Failures
+
+An output that fails to start or publish is disabled (`FAILED`) without affecting the main stream or other outputs. It is retried when the monitor's pipeline next reconnects or reconfigures.
+
+### Validation
+
+- `scaled_outputs` must be an array of objects, each with `monitor` and `height`
+- `monitor` must be `"primary"`, `"all"` or a positive integer
+- `height` and `bitrate_kbps` must be positive integers
+- Two entries with the same `monitor` and `height` are rejected
+- Startup also fails if two entries select the same `height` on a connected monitor (for example `"all"` and `2`). If such a collision appears later (hot-plug, primary change), the entry listed first is published and the other is logged as skipped

@@ -10,6 +10,7 @@ extern int run_audio_pipeline_tests();
 extern int run_log_sink_tests();
 extern int run_time_utils_tests();
 extern int run_frame_rotate_tests();
+extern int run_scaled_output_tests();
 
 // Runs every test module in order; a failing VERIFY exits the process with status 1.
 int main() {
@@ -23,6 +24,7 @@ int main() {
     run_log_sink_tests();
     run_time_utils_tests();
     run_frame_rotate_tests();
+    run_scaled_output_tests();
     printf("\nAll tests passed.\n");
     return 0;
 }

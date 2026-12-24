@@ -11,4 +11,5 @@ namespace errors {
     constexpr const char* RTSP_TIMEOUT          = "RTSP_TIMEOUT";
     constexpr const char* MONITOR_ENUM_FAILED   = "MONITOR_ENUM_FAILED";
     constexpr const char* GPU_CRASH             = "GPU_CRASH";
+    constexpr const char* SCALED_OUTPUT_FAILED  = "SCALED_OUTPUT_FAILED";
 } // namespace errors

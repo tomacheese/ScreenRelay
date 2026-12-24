@@ -285,6 +285,58 @@ static void test_remove_monitor_unknown_and_last() {
     printf("[PASS] test_remove_monitor_unknown_and_last\n");
 }
 
+static nlohmann::json load_json(const std::string& path) {
+    std::ifstream f(path);
+    nlohmann::json j;
+    f >> j;
+    return j;
+}
+
+static void test_scaled_outputs() {
+    MetricsStore ms;
+    ms.set_state(1, "STREAMING");
+    ms.clear_scaled_outputs(9);
+
+    const std::string path = "test_metrics_scaled_tmp.json";
+    TempFileGuard guard(path);
+    const std::string out = "/screen0/720p";
+    auto metrics = [&] { VERIFY(ms.save_metrics(path)); return load_json(path); };
+    auto health  = [&] { VERIFY(ms.save_health(path)); return load_json(path); };
+
+    auto j = metrics();
+    VERIFY(!j["monitors"].contains("9"));
+    VERIFY(!j["monitors"]["1"].contains("scaled_outputs"));
+
+    ms.set_scaled_state(1, out, "CONNECTING");
+    ms.set_scaled_video(1, out, 1280, 720, "libx264");
+    ms.increment_scaled_frames_sent(1, out);
+    ms.increment_scaled_frames_dropped(1, out);
+    ms.set_scaled_state(1, out, "FAILED");
+    const nlohmann::json expected = {{"state", "FAILED"}, {"width", 1280}, {"height", 720},
+                                     {"codec", "libx264"}, {"frames_sent", 1}, {"frames_dropped", 1}};
+    VERIFY(metrics()["monitors"]["1"]["scaled_outputs"][out] == expected);
+    j = health();
+    VERIFY(j["healthy"] == false);
+    VERIFY(j["monitors"]["1"]["healthy"] == true);
+    VERIFY(j["monitors"]["1"]["scaled_outputs"][out]["healthy"] == false);
+
+    ms.set_scaled_state(1, out, "STOPPED");
+    VERIFY(health()["monitors"]["1"]["scaled_outputs"][out]["state"] == "STOPPED");
+    ms.set_scaled_state(1, out, "CONNECTING");
+    VERIFY(metrics()["monitors"]["1"]["scaled_outputs"][out]["frames_sent"] == 1);
+
+    ms.set_scaled_state(1, out, "SKIPPED");
+    ms.set_scaled_state(1, out, "STOPPED");
+    const nlohmann::json skipped = {{"state", "SKIPPED"}, {"width", 0}, {"height", 0},
+                                    {"codec", ""}, {"frames_sent", 1}, {"frames_dropped", 1}};
+    VERIFY(metrics()["monitors"]["1"]["scaled_outputs"][out] == skipped);
+    VERIFY(health()["healthy"] == true);
+
+    ms.clear_scaled_outputs(1);
+    VERIFY(!metrics()["monitors"]["1"].contains("scaled_outputs"));
+    printf("[PASS] test_scaled_outputs\n");
+}
+
 /**
  * @brief Tests MetricsStore.
  * @return 0 on success (a failing VERIFY exits with status 1)
@@ -301,5 +353,6 @@ int run_metrics_tests() {
     test_save_replaces_existing_file();
     test_save_invalid_parent_keeps_old_file();
     test_save_replace_failure_cleans_tmp();
+    test_scaled_outputs();
     return 0;
 }

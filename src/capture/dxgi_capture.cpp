@@ -94,7 +94,8 @@ bool DxgiCaptureBackend::init(HMONITOR monitor, int logical_width, int logical_h
 /**
  * Flow: AcquireNextFrame -> copy to staging texture -> Map -> FrameBuffer.
  * Downscales with sws_scale when physical and logical resolutions differ.
- * In zero-copy mode, only copies into the GPU texture pool and returns a reference.
+ * In zero-copy mode, copies into the GPU texture pool and returns a reference, adding CPU data
+ * only when CPU readback is on.
  */
 std::optional<FrameBuffer> DxgiCaptureBackend::acquire_frame(int timeout_ms) {
     if (!impl_->duplication) {
@@ -145,7 +146,7 @@ std::optional<FrameBuffer> DxgiCaptureBackend::acquire_frame(int timeout_ms) {
     }
 
     // Zero-copy mode: copy on the GPU into the texture pool and return only a
-    // reference (no Map/memcpy/sws_scale).
+    // reference (no Map/memcpy unless CPU readback is on).
     if (zero_copy_mode_.load()) {
         ID3D11Texture2D* dst = impl_->zero_copy_pool[impl_->zero_copy_pool_idx];
         impl_->zero_copy_pool_idx = (impl_->zero_copy_pool_idx + 1) % Impl::kZeroCopyPoolSize;
@@ -155,7 +156,20 @@ std::optional<FrameBuffer> DxgiCaptureBackend::acquire_frame(int timeout_ms) {
         // CopySubresourceRegion; concurrent immediate-context access is undefined behavior.
         if (impl_->multithread) impl_->multithread->Enter();
         impl_->context->CopyResource(dst, tex);
+        // Rotated and scaled captures never use zero-copy, so the texture is the frame as is.
+        const bool want_cpu = cpu_readback_.load();
+        if (want_cpu) impl_->context->CopyResource(impl_->staging_tex, tex);
         if (impl_->multithread) impl_->multithread->Leave();
+        // Mapped outside the lock so that the encoder does not wait for the CPU copy.
+        std::vector<uint8_t> readback;
+        if (want_cpu) {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (SUCCEEDED(impl_->context->Map(impl_->staging_tex, 0, D3D11_MAP_READ, 0, &mapped))) {
+                copy_rows(static_cast<const uint8_t*>(mapped.pData), mapped.RowPitch,
+                          impl_->physical_width, impl_->physical_height, readback);
+                impl_->context->Unmap(impl_->staging_tex, 0);
+            }
+        }
         tex->Release();
         tex = nullptr;
         impl_->duplication->ReleaseFrame();
@@ -172,6 +186,7 @@ std::optional<FrameBuffer> DxgiCaptureBackend::acquire_frame(int timeout_ms) {
         fb.height      = static_cast<uint32_t>(impl_->physical_height);
         fb.format      = PixelFormat::BGRA;
         fb.gpu_texture = std::move(handle);
+        fb.data        = std::move(readback);
         return fb;
     }
 
@@ -234,27 +249,27 @@ std::optional<FrameBuffer> DxgiCaptureBackend::acquire_frame(int timeout_ms) {
         fb.width  = static_cast<uint32_t>(phys_w);
         fb.height = static_cast<uint32_t>(phys_h);
         fb.format = PixelFormat::BGRA;
-        fb.data.resize(static_cast<size_t>(phys_w) * static_cast<size_t>(phys_h) * 4u);
-
-        // RowPitch may be padded beyond width*4, in which case copy row by row.
-        const size_t row_bytes = static_cast<size_t>(phys_w) * 4u;
-        const uint8_t* src = pixels;
-        uint8_t*       dst = fb.data.data();
-
-        if (pitch == static_cast<UINT>(phys_w * 4)) {
-            std::memcpy(dst, src, fb.data.size());
-        } else {
-            for (int row = 0; row < phys_h; ++row) {
-                std::memcpy(dst + row * row_bytes,
-                            src + row * pitch,
-                            row_bytes);
-            }
-        }
+        copy_rows(pixels, pitch, phys_w, phys_h, fb.data);
 
         impl_->context->Unmap(impl_->staging_tex, 0);
         impl_->duplication->ReleaseFrame();
 
         return fb;
+    }
+}
+
+void DxgiCaptureBackend::copy_rows(const uint8_t* src, size_t pitch, int width, int height,
+                                   std::vector<uint8_t>& out) {
+    const size_t row_bytes = static_cast<size_t>(width) * 4u;
+    out.resize(row_bytes * static_cast<size_t>(height));
+
+    // RowPitch may be padded beyond width*4, in which case copy row by row.
+    if (pitch == row_bytes) {
+        std::memcpy(out.data(), src, out.size());
+        return;
+    }
+    for (int row = 0; row < height; ++row) {
+        std::memcpy(out.data() + row * row_bytes, src + row * pitch, row_bytes);
     }
 }
 
@@ -311,6 +326,7 @@ void DxgiCaptureBackend::release() {
     }
     impl_->zero_copy_pool_idx = 0;
     zero_copy_mode_.store(false);
+    cpu_readback_.store(false);
 
     // Release before the device context and device.
     if (impl_->multithread) {

@@ -29,6 +29,19 @@ ScreenPipeline::ScreenPipeline(const MonitorInfo& info, const AppConfig& config,
         metrics_->set_state(monitor_info_.number, state_name(to));
     });
 
+    metrics_->clear_scaled_outputs(monitor_info_.number);
+    auto resolved = scaled_output::resolve_scaled_outputs(config_.scaled_outputs,
+                                                          monitor_info_.number,
+                                                          monitor_info_.is_primary);
+    scaled_ = std::move(resolved.outputs);
+    for (const auto& o : resolved.collisions) {
+        log_->log_event(spdlog::level::warn, "scaled_output_skipped",
+                        {{"monitor", std::to_string(monitor_info_.number)},
+                         {"path", scaled_output::path(config_.rtsp.path_pattern,
+                                                      o.path_number, o.height)},
+                         {"reason", "another entry already selects this height"}});
+    }
+
     // Subscribe to the shared audio pipeline (same audio goes to every monitor's
     // streams); the subscription lasts for this pipeline's lifetime.
     if (audio_pipeline_) {
@@ -86,11 +99,7 @@ bool ScreenPipeline::init_capture_with_retry(ICaptureBackend* backend,
 /** Replaces {n} in path_pattern with the monitor number; the primary monitor also gets a number-0 alias. */
 std::vector<std::string> ScreenPipeline::make_rtsp_urls() const {
     auto make_url = [&](int n) {
-        std::string path = config_.rtsp.path_pattern;
-        auto pos = path.find("{n}");
-        if (pos != std::string::npos)
-            path.replace(pos, 3, std::to_string(n));
-        return config_.rtsp.base_url + path;
+        return config_.rtsp.base_url + scaled_output::expand_path(config_.rtsp.path_pattern, n);
     };
 
     std::vector<std::string> urls;
@@ -98,6 +107,46 @@ std::vector<std::string> ScreenPipeline::make_rtsp_urls() const {
     if (monitor_info_.is_primary)
         urls.push_back(make_url(0));
     return urls;
+}
+
+void ScreenPipeline::start_scaled_outputs(int64_t stream_start_us,
+                                          const AudioCodecInfo* audio_info) {
+    const std::string monitor = std::to_string(monitor_info_.number);
+    for (const auto& o : scaled_) {
+        const std::string path = scaled_output::path(config_.rtsp.path_pattern,
+                                                     o.path_number, o.height);
+        const auto size = scaled_output::scaled_size(current_width_, current_height_, o.height);
+        if (!size) {
+            metrics_->set_scaled_state(monitor_info_.number, path, "SKIPPED");
+            log_->log_event(spdlog::level::info, "scaled_output_skipped",
+                            {{"monitor", monitor}, {"path", path},
+                             {"reason", "height is not below the source height "
+                                        + std::to_string(current_height_)}});
+            continue;
+        }
+        if (size->height != o.height) {
+            log_->log_event(spdlog::level::info, "scaled_output_height_adjusted",
+                            {{"monitor", monitor}, {"path", path},
+                             {"configured_height", std::to_string(o.height)},
+                             {"encoded_height", std::to_string(size->height)}});
+        }
+
+        ScaledOutputWorker::Params params;
+        params.monitor         = monitor_info_.number;
+        params.url             = config_.rtsp.base_url + path
+                                 + scaled_output::query(config_.rtsp.path_pattern);
+        params.path            = path;
+        params.src_w           = current_width_;
+        params.src_h           = current_height_;
+        params.size            = *size;
+        params.encoder         = config_.encoder;
+        params.encoder.bitrate_kbps = o.bitrate_kbps;
+        params.rtsp            = config_.rtsp;
+        params.stream_start_us = stream_start_us;
+        if (audio_info) params.audio = *audio_info;
+        scaled_workers_.push_back(
+            std::make_unique<ScaledOutputWorker>(std::move(params), log_, metrics_));
+    }
 }
 
 /**
@@ -162,7 +211,7 @@ bool ScreenPipeline::do_init_and_capture() {
     // otherwise stay black. This frame was captured before the switch to GPU
     // zero-copy mode, so gpu_texture is null; encode_gpu_zero_copy() handles
     // that via UpdateSubresource.
-    initial_frame_buf_  = std::move(buf);
+    initial_frame_buf_  = std::make_shared<FrameBuffer>(std::move(buf));
     initial_frame_meta_ = meta;
 
     return true;
@@ -204,8 +253,13 @@ bool ScreenPipeline::do_connect() {
     }
 
     // Switch capture to zero-copy mode only if the encoder established the
-    // zero-copy path (skips CPU colour conversion and readback entirely).
+    // zero-copy path (the main encoder then skips CPU colour conversion).
     const bool gpu_zero_copy = encoder_->is_gpu_zero_copy_active();
+    // Before zero-copy starts: a texture-only frame could stay the freeze frame of a static screen.
+    capture_backend_->set_cpu_readback(std::any_of(
+        scaled_.begin(), scaled_.end(), [this](const scaled_output::Output& o) {
+            return scaled_output::scaled_size(current_width_, current_height_, o.height).has_value();
+        }));
     capture_backend_->set_zero_copy_mode(gpu_zero_copy);
     log_->log_event(spdlog::level::info, "gpu_zero_copy_mode",
                     {{"monitor", std::to_string(monitor_info_.number)},
@@ -273,6 +327,7 @@ bool ScreenPipeline::do_connect() {
     }
 
     rtsp_backoff_.reset(config_.rtsp.reconnect_delay_ms);
+    start_scaled_outputs(connect_wallclock_us, has_audio ? &audio_info : nullptr);
     return true;
 }
 
@@ -292,9 +347,11 @@ void ScreenPipeline::do_streaming_loop() {
     // Cache of the last frame, re-sent on a static screen. Seeded with the saved
     // initial frame because on an idle monitor DXGI can take a very long time to
     // return the next frame, which would leave the stream black.
-    FrameBuffer freeze_buf  = std::move(initial_frame_buf_);
+    // Shared with the scaled workers, so a frame is replaced and never modified.
+    std::shared_ptr<FrameBuffer> freeze_buf = std::move(initial_frame_buf_);
     FrameMeta   freeze_meta = initial_frame_meta_;
-    bool        has_freeze  = (!freeze_buf.data.empty() || freeze_buf.gpu_texture != nullptr);
+    bool        has_freeze  = freeze_buf &&
+                              (!freeze_buf->data.empty() || freeze_buf->gpu_texture != nullptr);
     initial_frame_meta_ = {};
 
     // Whether the pixels differ from the previously encoded frame. Set when a new
@@ -335,6 +392,8 @@ void ScreenPipeline::do_streaming_loop() {
                 apkt.pts = pts;
                 apkt.dts = pts;
 
+                for (auto& worker : scaled_workers_) worker->submit_audio(apkt);
+
                 for (auto& client : rtsp_clients_) {
                     if (client->has_audio_stream()) {
                         if (!client->send_audio_packet(apkt)) {
@@ -361,7 +420,7 @@ void ScreenPipeline::do_streaming_loop() {
                          : frame_pump_->try_pop(buf, meta);
 
         if (got_frame) {
-            freeze_buf       = std::move(buf);
+            freeze_buf       = std::make_shared<FrameBuffer>(std::move(buf));
             freeze_meta      = meta;
             has_freeze       = true;
             content_changed  = true;
@@ -392,7 +451,7 @@ void ScreenPipeline::do_streaming_loop() {
         }
 
         std::vector<EncodedPacket> packets;
-        if (!encoder_->encode(freeze_buf, freeze_meta, packets, content_changed)) {
+        if (!encoder_->encode(*freeze_buf, freeze_meta, packets, content_changed)) {
             log_->log_error("ENCODER_ENCODE_FAILED",
                             "encode() returned false for monitor "
                             + std::to_string(monitor_info_.number));
@@ -405,6 +464,10 @@ void ScreenPipeline::do_streaming_loop() {
         }
         // Unchanged until the next new frame arrives
         content_changed = false;
+
+        for (auto& worker : scaled_workers_) {
+            worker->submit_video(freeze_buf, freeze_meta, encoder_->first_frame_time_us());
+        }
 
         bool rtsp_error = false;
         for (auto& pkt : packets) {
@@ -469,6 +532,7 @@ void ScreenPipeline::do_reconnect() {
     bool was_connected = std::any_of(rtsp_clients_.begin(), rtsp_clients_.end(),
                                      [](const auto& c) { return c->is_connected(); });
     if (was_connected) log_->log_publish_stopped(monitor_info_.number, "reconnecting");
+    stop_scaled_outputs();
     for (auto& client : rtsp_clients_) client->disconnect();
     rtsp_clients_.clear();
 
@@ -526,6 +590,7 @@ void ScreenPipeline::do_reconnect() {
             // Make the first frame after reconnecting an IDR so receivers can
             // start decoding immediately. The encoder is not reset, so PTS stays continuous.
             encoder_->request_next_idr();
+            start_scaled_outputs(codec_info.stream_start_us, has_audio ? &audio_info : nullptr);
             return;
         }
     }
@@ -547,9 +612,10 @@ void ScreenPipeline::do_reconnect() {
 void ScreenPipeline::do_reconfigure() {
     if (frame_pump_) frame_pump_->stop();
 
-    // Drop any saved frame holding a GPU texture before the backend (and its
-    // D3D11 device) is released, so no texture of the old device outlives it.
-    initial_frame_buf_  = FrameBuffer{};
+    // Drop every frame holding a GPU texture (workers and the saved frame) before the backend
+    // and its D3D11 device are released, so no texture of the old device outlives it.
+    stop_scaled_outputs();
+    initial_frame_buf_.reset();
     initial_frame_meta_ = {};
 
     bool was_connected = std::any_of(rtsp_clients_.begin(), rtsp_clients_.end(),
@@ -607,7 +673,7 @@ void ScreenPipeline::do_reconfigure() {
         FrameBuffer seed_fb;
         FrameMeta   seed_meta;
         if (frame_pump_->wait_pop(seed_fb, seed_meta, config_.capture.frame_timeout_ms)) {
-            initial_frame_buf_  = std::move(seed_fb);
+            initial_frame_buf_  = std::make_shared<FrameBuffer>(std::move(seed_fb));
             initial_frame_meta_ = seed_meta;
         }
     }
@@ -628,7 +694,8 @@ void ScreenPipeline::teardown_all() {
     // do_reconfigure() normally does this, but if stop is requested while in
     // RECONFIGURING, pipeline_thread_func() can reach teardown_all() first;
     // releasing the backend with the texture still held would be a use-after-free.
-    initial_frame_buf_  = FrameBuffer{};
+    stop_scaled_outputs();
+    initial_frame_buf_.reset();
     initial_frame_meta_ = {};
 
     if (frame_pump_) {
@@ -727,6 +794,17 @@ bool MonitorSupervisor::init(const AppConfig& config, std::string& error) {
 
     metrics_ = std::make_shared<MetricsStore>();
 
+    for (const auto& m : MonitorDetector::enumerate()) {
+        const auto resolved = scaled_output::resolve_scaled_outputs(config_.scaled_outputs,
+                                                                    m.number, m.is_primary);
+        if (!resolved.collisions.empty()) {
+            error = "scaled_outputs: monitor " + std::to_string(m.number)
+                    + " has two entries with height "
+                    + std::to_string(resolved.collisions.front().height);
+            return false;
+        }
+    }
+
     // Audio failure is only logged: video streaming continues without audio.
     if (config_.audio.enabled) {
         auto audio_pipeline = std::make_shared<AudioPipeline>();
@@ -781,6 +859,9 @@ void MonitorSupervisor::apply_monitor_changes(
         }
     }
 
+    // A stopping pipeline still writes metrics under its number, so every replaced pipeline
+    // stops before any new one starts.
+    std::vector<MonitorInfo> to_start;
     for (const auto& mi : current) {
         auto it          = pipelines_.find(mi.stable_id);
         const bool is_new   = (it == pipelines_.end());
@@ -816,11 +897,15 @@ void MonitorSupervisor::apply_monitor_changes(
                                         mi.logical_width, mi.logical_height,
                                         mi.is_primary);
             }
-            auto pipeline = std::make_unique<ScreenPipeline>(
-                mi, config_, log_, metrics_, audio_pipeline_);
-            pipeline->start();
-            pipelines_[mi.stable_id] = std::move(pipeline);
+            to_start.push_back(mi);
         }
+    }
+
+    for (const auto& mi : to_start) {
+        auto pipeline = std::make_unique<ScreenPipeline>(
+            mi, config_, log_, metrics_, audio_pipeline_);
+        pipeline->start();
+        pipelines_[mi.stable_id] = std::move(pipeline);
     }
 
     // Notify resolution changes (only for monitors that were not retargeted)

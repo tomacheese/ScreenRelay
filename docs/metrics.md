@@ -31,7 +31,7 @@ Paths are set by `app.health_path` and `app.metrics_path` (see [configuration.md
 
 | Field | Type | Description |
 |---|---|---|
-| `healthy` | boolean | `true` when every monitor is healthy |
+| `healthy` | boolean | `true` when every monitor is healthy and no scaled output has failed |
 | `monitors` | object | Per-monitor health, keyed by monitor number |
 | `monitors[n].healthy` | boolean | `true` when that monitor is healthy |
 | `monitors[n].state` | string | Current state-machine state name of that monitor (see [state-machine.md](state-machine.md)) |
@@ -39,7 +39,7 @@ Paths are set by `app.health_path` and `app.metrics_path` (see [configuration.md
 
 ### How `healthy` is determined
 
-A monitor is healthy only while its state is `STREAMING` or `CONNECTING`. Every other state (`INIT`, `CAPTURING`, `RECONNECTING`, `RECONFIGURING`, `STOPPING`, `FATAL`) counts as unhealthy immediately; there is no grace period. The top-level `healthy` is `true` only if at least one monitor is known and all known monitors are healthy, so it is `false` before the first monitor has registered.
+A monitor is healthy only while its state is `STREAMING` or `CONNECTING`. Every other state (`INIT`, `CAPTURING`, `RECONNECTING`, `RECONFIGURING`, `STOPPING`, `FATAL`) counts as unhealthy immediately; there is no grace period. The top-level `healthy` is `true` only if at least one monitor is known and all known monitors are healthy, so it is `false` before the first monitor has registered. A scaled output in state `FAILED` also makes it `false` (see [Scaled outputs](#scaled-outputs)).
 
 ---
 
@@ -93,7 +93,36 @@ A monitor is healthy only while its state is `STREAMING` or `CONNECTING`. Every 
 | `rtsp_errors` | integer | Total RTSP send errors |
 | `reconnect_attempts` | integer | Total RTSP reconnect attempts |
 
-Counters are cumulative since process start and are keyed by monitor number. Entries are never removed, so a monitor that has been unplugged keeps its last values (including its last state) in both files.
+Counters are cumulative since process start and are keyed by monitor number. The entry of a monitor that has been unplugged is removed from both files.
+
+### Scaled outputs
+
+A monitor with `scaled_outputs` entries has an extra `scaled_outputs` object, keyed by URL path. The key is absent otherwise.
+
+```json
+"scaled_outputs": {
+  "/screen0/1080p": {
+    "state": "STREAMING",
+    "width": 1920,
+    "height": 1080,
+    "codec": "h264_mf",
+    "frames_sent": 1200,
+    "frames_dropped": 3
+  }
+}
+```
+
+In `health.json` each entry is `{ "healthy": ..., "state": ... }`. Only `FAILED` is unhealthy, and it also makes the top-level `healthy` `false`.
+
+| State | Meaning |
+|---|---|
+| `CONNECTING` | Initializing the encoder and connecting |
+| `STREAMING` | Publishing |
+| `STOPPED` | The monitor's main stream is disconnected |
+| `FAILED` | Initialization or publishing failed; retried on the next pipeline reconnect or reconfiguration |
+| `SKIPPED` | The configured height is not below the source height |
+
+`width`, `height` and `codec` are `0` / `""` while unknown. Counters are kept until the monitor's pipeline is recreated. `frames_dropped` counts frames discarded because the output could not keep up or had no usable CPU data.
 
 ---
 
@@ -175,6 +204,14 @@ Logged (level `warn`) before each RTSP reconnect attempt, with the attempt numbe
 {"ts":"2026-04-30T19:30:02.000Z","event":"reconnecting","attempt":"1","delay_ms":"1000","monitor":"1"}
 ```
 
+### scaled_output_skipped / scaled_output_height_adjusted
+
+`scaled_output_skipped` carries `monitor`, `path` and `reason`: the output would not downscale, or another entry already selects its height. `scaled_output_height_adjusted` carries `monitor`, `path`, `configured_height` and `encoded_height` when an odd height was rounded down. A scaled output also logs `publish_started`; `publish_stopped` is logged once per monitor and covers its scaled outputs.
+
+```json
+{"ts":"2026-04-30T19:21:02.000Z","event":"scaled_output_skipped","monitor":"2","path":"/screen2/1080p","reason":"height is not below the source height 1024"}
+```
+
 ### audio_pipeline_started
 
 Logged when the shared audio pipeline starts successfully.
@@ -225,6 +262,7 @@ Values of the `code` field of `error` events.
 | `RTSP_RECONNECT_FAILED` | A reconnect attempt failed (the backoff loop continues) |
 | `RTSP_SEND_FAILED` | Video or audio packet send error. A video send error counts in `rtsp_errors` and moves the pipeline to `RECONNECTING` |
 | `STATE_TRANSITION_FAILED` | A requested state transition was rejected by the state machine (internal consistency error) |
+| `SCALED_OUTPUT_FAILED` | A scaled output failed to initialize, connect, encode or send; only that output stops. Carries `url` and `monitor` |
 | `AUDIO_INIT_FAILED` | Audio pipeline initialization failed (video publishing continues) |
 | `AUDIO_ENCODE_FAILED` | Audio encode failed; the buffer is discarded and processing continues |
 

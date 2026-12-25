@@ -1,4 +1,5 @@
 #include "config/config_loader.hpp"
+#include <climits>
 #include <fstream>
 #include <sstream>
 #include <nlohmann/json.hpp>
@@ -44,6 +45,72 @@ static void parse_rtsp(const json& j, RtspConfig& cfg) {
         cfg.reconnect_backoff_multiplier = j["reconnect_backoff_multiplier"].get<float>();
 }
 
+/** @brief Read a JSON integer in [1, INT_MAX]; false for any other type or value. */
+static bool get_positive_int(const json& j, int& out) {
+    if (!j.is_number_integer()) return false;
+    // Large unsigned values would wrap when read as signed.
+    if (j.is_number_unsigned() && j.get<uint64_t>() > INT_MAX) return false;
+    const auto v = j.get<int64_t>();
+    if (v <= 0 || v > INT_MAX) return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+/** @brief Parse and validate "scaled_outputs". Entries without bitrate_kbps get @p default_bitrate_kbps. */
+static bool parse_scaled_outputs(const json& j, int default_bitrate_kbps,
+                                 std::vector<ScaledOutputConfig>& out, std::string& error) {
+    if (!j.is_array()) {
+        error = "scaled_outputs must be an array";
+        return false;
+    }
+    out.clear();
+    for (size_t i = 0; i < j.size(); ++i) {
+        const auto& e = j[i];
+        const std::string at = "scaled_outputs[" + std::to_string(i) + "]";
+        if (!e.is_object()) {
+            error = at + " must be an object";
+            return false;
+        }
+        if (!e.contains("monitor") || !e.contains("height")) {
+            error = at + " requires \"monitor\" and \"height\"";
+            return false;
+        }
+
+        ScaledOutputConfig c;
+        const auto& m = e["monitor"];
+        if (m == "primary") {
+            c.target = ScaledOutputConfig::Target::Primary;
+        } else if (m == "all") {
+            c.target = ScaledOutputConfig::Target::All;
+        } else if (get_positive_int(m, c.monitor_number)) {
+            c.target = ScaledOutputConfig::Target::Number;
+        } else {
+            error = at + ".monitor must be \"primary\", \"all\" or a positive integer, got " + m.dump();
+            return false;
+        }
+        if (!get_positive_int(e["height"], c.height)) {
+            error = at + ".height must be a positive integer, got " + e["height"].dump();
+            return false;
+        }
+        c.bitrate_kbps = default_bitrate_kbps;
+        if (e.contains("bitrate_kbps") && !get_positive_int(e["bitrate_kbps"], c.bitrate_kbps)) {
+            error = at + ".bitrate_kbps must be a positive integer, got " + e["bitrate_kbps"].dump();
+            return false;
+        }
+
+        for (const auto& prev : out) {
+            if (prev.target == c.target && prev.monitor_number == c.monitor_number &&
+                prev.height == c.height) {
+                error = at + " duplicates an earlier entry (monitor " + m.dump()
+                        + ", height " + std::to_string(c.height) + ")";
+                return false;
+            }
+        }
+        out.push_back(c);
+    }
+    return true;
+}
+
 bool ConfigLoader::load(const std::string& path, AppConfig& out, std::string& error) {
     std::ifstream file(path);
     if (!file.is_open()) {
@@ -80,6 +147,13 @@ bool ConfigLoader::load(const std::string& path, AppConfig& out, std::string& er
         if (j.contains("rtsp")) parse_rtsp(j["rtsp"], out.rtsp);
 
         if (j.contains("audio")) parse_audio(j["audio"], out.audio);
+
+        // Parsed after "encoder" so that entries inherit its bitrate.
+        if (j.contains("scaled_outputs") &&
+            !parse_scaled_outputs(j["scaled_outputs"], out.encoder.bitrate_kbps,
+                                  out.scaled_outputs, error)) {
+            return false;
+        }
 
         if (j.contains("runtime")) {
             const auto& r = j["runtime"];

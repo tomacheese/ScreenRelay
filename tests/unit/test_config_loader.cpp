@@ -296,6 +296,62 @@ static void test_removed_send_timeout_key_is_ignored() {
     printf("[PASS] test_removed_send_timeout_key_is_ignored\n");
 }
 
+static bool load_scaled(const std::string& scaled, AppConfig& cfg, std::string& err) {
+    auto path = write_temp_config(
+        R"({"rtsp":{"base_url":"rtsp://localhost:8554"},"encoder":{"bitrate_kbps":3000},"scaled_outputs":)"
+        + scaled + "}");
+    const bool ok = ConfigLoader::load(path, cfg, err);
+    cleanup(path);
+    return ok;
+}
+
+static void test_scaled_outputs_valid() {
+    AppConfig cfg;
+    std::string err;
+    VERIFY(load_scaled(R"([{"monitor":"primary","height":1080,"bitrate_kbps":4000},
+                           {"monitor":"all","height":720},
+                           {"monitor":2,"height":721}])", cfg, err));
+    using T = ScaledOutputConfig::Target;
+    VERIFY(cfg.scaled_outputs.size() == 3);
+    VERIFY(cfg.scaled_outputs[0].target == T::Primary && cfg.scaled_outputs[0].bitrate_kbps == 4000);
+    VERIFY(cfg.scaled_outputs[1].target == T::All && cfg.scaled_outputs[1].bitrate_kbps == 3000);
+    VERIFY(cfg.scaled_outputs[2].target == T::Number && cfg.scaled_outputs[2].monitor_number == 2);
+    VERIFY(cfg.scaled_outputs[2].height == 721);
+
+    AppConfig empty;
+    VERIFY(load_scaled("[]", empty, err));
+    VERIFY(empty.scaled_outputs.empty());
+    printf("[PASS] test_scaled_outputs_valid\n");
+}
+
+static void expect_scaled_error(const std::string& scaled, const std::string& expected) {
+    AppConfig cfg;
+    std::string err;
+    VERIFY_MSG(!load_scaled(scaled, cfg, err), scaled.c_str());
+    VERIFY_MSG(err == expected, err.c_str());
+}
+
+static void test_scaled_outputs_invalid() {
+    expect_scaled_error("{}", "scaled_outputs must be an array");
+    expect_scaled_error("[1]", "scaled_outputs[0] must be an object");
+    const std::string missing = "scaled_outputs[0] requires \"monitor\" and \"height\"";
+    expect_scaled_error(R"([{"height":720}])", missing);
+    expect_scaled_error(R"([{"monitor":1}])", missing);
+    for (const std::string bad : {"\"secondary\"", "0", "-1", "1.5", "2147483648"}) {
+        expect_scaled_error(R"([{"height":720,"monitor":)" + bad + "}]",
+            "scaled_outputs[0].monitor must be \"primary\", \"all\" or a positive integer, got " + bad);
+    }
+    for (const std::string bad : {"0", "-1", "1.5", "\"720\"", "2147483648"}) {
+        expect_scaled_error(R"([{"monitor":1,"height":)" + bad + "}]",
+            "scaled_outputs[0].height must be a positive integer, got " + bad);
+        expect_scaled_error(R"([{"monitor":1,"height":720,"bitrate_kbps":)" + bad + "}]",
+            "scaled_outputs[0].bitrate_kbps must be a positive integer, got " + bad);
+    }
+    expect_scaled_error(R"([{"monitor":"all","height":720},{"monitor":"all","height":720}])",
+        "scaled_outputs[1] duplicates an earlier entry (monitor \"all\", height 720)");
+    printf("[PASS] test_scaled_outputs_invalid\n");
+}
+
 /**
  * @brief Tests ConfigLoader.
  * @return 0 on success (a failing VERIFY exits with status 1)
@@ -318,5 +374,7 @@ int run_config_loader_tests() {
     test_audio_invalid_bitrate_fails();
     test_audio_invalid_sample_rate_fails();
     test_audio_disabled_skips_validation();
+    test_scaled_outputs_valid();
+    test_scaled_outputs_invalid();
     return 0;
 }

@@ -6,6 +6,7 @@ A Windows application that captures all connected monitors via the DXGI Desktop 
 
 - **Multi-monitor capture** — each display gets its own RTSP stream (`/screen1`, `/screen2`, …) (with `rtsp.path_pattern` set to `/screen{n}` as in the example config; the built-in default is `/live/screen{n}`)
 - **Primary monitor alias** — `/screen0` always points to the primary monitor
+- **Scaled outputs** — optionally publish downscaled copies of a monitor (e.g. `/screen0/1080p`) alongside the native stream
 - **Hardware H.264 encoding** — prefers NVIDIA NVENC; falls back to `h264_mf` (Windows Media Foundation) then `libx264`
 - **Dynamic monitor detection** — handles monitor connect/disconnect and resolution changes at runtime without restart
 - **Automatic reconnection** — exponential back-off on DXGI, encoder, or RTSP failures; self-heals after a monitor power cycle
@@ -142,6 +143,19 @@ Full reference: [`docs/configuration.md`](docs/configuration.md)
 ```
 
 `{n}` is replaced with the monitor number (1, 2, 3, …). The primary monitor also receives an alias at `/screen0`.
+
+### Scaled outputs
+
+Add `scaled_outputs` to publish smaller copies of a monitor to `<monitor path>/{height}p`:
+
+```json
+"scaled_outputs": [
+  { "monitor": "primary", "height": 1080, "bitrate_kbps": 4000 },
+  { "monitor": "all", "height": 720 }
+]
+```
+
+See [`docs/configuration.md`](docs/configuration.md#scaled_outputs-array) for the rules.
 
 ## Project Layout
 

@@ -11,6 +11,7 @@ add_executable(screen_relay_tests
     unit/test_log_sink.cpp
     unit/test_time_utils.cpp
     unit/test_frame_rotate.cpp
+    unit/test_scaled_output.cpp
 )
 
 target_link_libraries(screen_relay_tests PRIVATE screen_relay_lib)

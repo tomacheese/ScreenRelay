@@ -1,6 +1,7 @@
 #pragma once
 #include "common/types.hpp"
 #include <string>
+#include <vector>
 
 /**
  * @brief Application settings loaded from the JSON config file, one member per section.
@@ -24,6 +25,7 @@ struct AppConfig {
     EncoderConfig encoder;  ///< Encoder settings
     RtspConfig    rtsp;     ///< RTSP settings
     AudioConfig   audio;    ///< Audio settings (disabled by default)
+    std::vector<ScaledOutputConfig> scaled_outputs;  ///< Downscaled copies to publish (none by default)
 
     struct Runtime {
         int monitor_check_interval_ms = 1000;  ///< Monitor connect/disconnect check interval (ms)

@@ -57,6 +57,7 @@ set(LIB_SOURCES
     src/config/config_loader.cpp
     src/app/state_machine.cpp
     src/app/supervisor.cpp
+    src/app/scaled_output.cpp
     src/capture/dxgi_capture.cpp
     src/capture/frame_pump.cpp
     src/monitor/monitor_detector.cpp

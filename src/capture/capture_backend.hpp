@@ -91,12 +91,19 @@ public:
     /**
      * @brief Enables or disables zero-copy mode.
      *
-     * When enabled, acquire_frame() skips CPU copy and color conversion and
-     * only sets a GPU texture reference in FrameBuffer::gpu_texture. The caller
-     * (ScreenPipeline) enables it only after EncoderController has established
-     * the GPU zero-copy path.
+     * When enabled, acquire_frame() sets a GPU texture reference in
+     * FrameBuffer::gpu_texture, with CPU data only if set_cpu_readback() is on.
+     * The caller (ScreenPipeline) enables it only after EncoderController has
+     * established the GPU zero-copy path.
      *
      * @param enabled true to enable, false to return to the CPU path
      */
     virtual void set_zero_copy_mode(bool enabled) { (void)enabled; }
+
+    /**
+     * @brief Makes zero-copy frames carry CPU BGRA data in addition to the GPU texture.
+     *
+     * A frame whose readback fails still carries the texture only.
+     */
+    virtual void set_cpu_readback(bool enabled) { (void)enabled; }
 };

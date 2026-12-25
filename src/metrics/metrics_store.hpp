@@ -56,6 +56,27 @@ public:
     /** @brief Counts a reconnect attempt. */
     void increment_reconnect_attempts(int monitor_number);
 
+    /** @brief Drops a monitor's scaled output entries. Does not create a monitor entry. */
+    void clear_scaled_outputs(int monitor_number);
+
+    /**
+     * @brief Sets the state of the scaled output at @p path.
+     *
+     * "FAILED" counts as unhealthy. "STOPPED" does not replace "SKIPPED", and "SKIPPED" clears
+     * the size and codec. Counters are kept across state changes.
+     */
+    void set_scaled_state(int monitor_number, const std::string& path, const std::string& state);
+
+    /** @brief Sets the size and codec of a scaled output. */
+    void set_scaled_video(int monitor_number, const std::string& path, int w, int h,
+                          const std::string& codec);
+
+    /** @brief Counts a video frame sent by a scaled output. */
+    void increment_scaled_frames_sent(int monitor_number, const std::string& path);
+
+    /** @brief Counts a video frame a scaled output discarded. */
+    void increment_scaled_frames_dropped(int monitor_number, const std::string& path);
+
     /** @brief Resets the session start time, the baseline for uptime_ms (the constructor also sets it). */
     void mark_session_start();
 
@@ -72,6 +93,16 @@ public:
     bool save_health(const std::string& path) const;
 
 private:
+    /** @brief Statistics for one scaled output. */
+    struct ScaledStats {
+        std::string state;
+        int width  = 0;
+        int height = 0;
+        std::string codec;
+        uint64_t frames_sent    = 0;
+        uint64_t frames_dropped = 0;
+    };
+
     /** @brief Statistics for one monitor. */
     struct MonitorStats {
         std::string state;           ///< Pipeline state name
@@ -85,6 +116,7 @@ private:
         uint64_t frames_dropped     = 0;  ///< Frames dropped
         uint64_t rtsp_errors        = 0;  ///< RTSP errors
         uint64_t reconnect_attempts = 0;  ///< Reconnect attempts
+        std::map<std::string, ScaledStats> scaled;  ///< URL path -> scaled output stats
     };
 
     /** @brief Returns the stats entry, creating it if missing. Caller must hold mutex_. */

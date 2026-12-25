@@ -37,10 +37,20 @@ public:
      * @param error               Error message output
      * @param shared_d3d11_device Type-erased ID3D11Device* shared for the zero-copy
      *                            path; nullptr means CPU path only
+     * @param src_width           Input frame width; 0 means @p width. The CPU path scales to @p width.
+     * @param src_height          Input frame height; 0 means @p height
      * @return true on success
      */
     bool init(const EncoderConfig& config, uint32_t width, uint32_t height,
-              std::string& error, void* shared_d3d11_device = nullptr);
+              std::string& error, void* shared_d3d11_device = nullptr,
+              uint32_t src_width = 0, uint32_t src_height = 0);
+
+    /**
+     * @brief Computes PTS relative to @p origin_us instead of this encoder's first frame.
+     *
+     * Call after init() and before the first encode() to share another encoder's timeline.
+     */
+    void set_time_origin(int64_t origin_us);
 
     /**
      * @brief Returns whether the GPU zero-copy path is active.

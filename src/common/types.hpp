@@ -97,6 +97,15 @@ struct EncoderConfig {
     int threads        = 0;        ///< Encoder threads (0 = auto)
 };
 
+/** @brief One entry of the scaled_outputs config array: a downscaled copy of a monitor's stream. */
+struct ScaledOutputConfig {
+    enum class Target { Primary, All, Number };
+    Target target      = Target::Primary;
+    int monitor_number = 0;  ///< Only for Target::Number
+    int height         = 0;  ///< Target height (px), as configured
+    int bitrate_kbps   = 0;  ///< Resolved to encoder.bitrate_kbps at load time when absent
+};
+
 /** @brief Audio capture source kind. */
 enum class AudioSourceKind {
     Loopback,  ///< Loopback of a render device (system playback audio)

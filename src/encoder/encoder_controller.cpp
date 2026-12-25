@@ -28,6 +28,7 @@ struct EncoderController::Impl {
     int64_t         frame_count          = 0;  ///< Frames submitted so far (used by compute_next_pts)
     int64_t         first_frame_time_us_ = 0;  ///< Wall-clock time of the first frame (us, UNIX epoch)
     int64_t         last_pts_            = -1; ///< PTS of the previous frame (keeps PTS strictly increasing)
+    bool            preset_origin        = false; ///< first_frame_time_us_ was set by set_time_origin()
     std::string     codec_name;            ///< Name of the codec actually opened
 
     // --- GPU zero-copy path (D3D11VA hardware frames) ---
@@ -49,7 +50,7 @@ struct EncoderController::Impl {
      * @return The PTS in 1/fps units
      */
     int64_t compute_next_pts(const FrameMeta& meta, int fps) {
-        if (frame_count == 0) {
+        if (frame_count == 0 && !preset_origin) {
             first_frame_time_us_ = meta.timestamp_us;
         }
         int64_t elapsed_us = meta.timestamp_us - first_frame_time_us_;
@@ -265,8 +266,11 @@ static bool try_init_gpu_zero_copy(const AVCodec* codec, ID3D11Device* shared_de
 bool EncoderController::init(const EncoderConfig& config,
                               uint32_t width, uint32_t height,
                               std::string& error,
-                              void* shared_d3d11_device) {
+                              void* shared_d3d11_device,
+                              uint32_t src_width, uint32_t src_height) {
     reset();
+    if (src_width == 0)  src_width  = width;
+    if (src_height == 0) src_height = height;
     config_ = config;
     width_  = width;
     height_ = height;
@@ -370,7 +374,7 @@ bool EncoderController::init(const EncoderConfig& config,
 
         // DXGI capture outputs BGRA, hence AV_PIX_FMT_BGRA as the input format.
         impl_->sws_ctx = sws_getContext(
-            static_cast<int>(width), static_cast<int>(height), AV_PIX_FMT_BGRA,
+            static_cast<int>(src_width), static_cast<int>(src_height), AV_PIX_FMT_BGRA,
             static_cast<int>(width), static_cast<int>(height), ctx->pix_fmt,
             SWS_BILINEAR, nullptr, nullptr, nullptr);
 
@@ -594,12 +598,18 @@ void EncoderController::reset() {
     impl_->frame_count          = 0;
     impl_->first_frame_time_us_ = 0;
     impl_->last_pts_            = -1;
+    impl_->preset_origin        = false;
     impl_->codec                = nullptr;
     impl_->codec_name.clear();
     impl_->gpu_zero_copy_active = false;
     impl_->force_next_idr       = false;
     width_  = 0;
     height_ = 0;
+}
+
+void EncoderController::set_time_origin(int64_t origin_us) {
+    impl_->first_frame_time_us_ = origin_us;
+    impl_->preset_origin        = true;
 }
 
 void EncoderController::request_next_idr() {

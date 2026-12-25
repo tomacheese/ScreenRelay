@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "config/config_loader.hpp"
 #include "common/time_utils.hpp"
+#include "app/scaled_output.hpp"
 #include "app/state_machine.hpp"
 #include "logging/log_sink.hpp"
 #include "metrics/metrics_store.hpp"
@@ -100,6 +101,12 @@ private:
     // Releases frame pump, RTSP clients, encoder and capture backend.
     void teardown_all();
 
+    // Starts a worker per scaled output that downscales; call once the main clients are streaming.
+    void start_scaled_outputs(int64_t stream_start_us, const AudioCodecInfo* audio_info);
+
+    // Call wherever the main clients are disconnected.
+    void stop_scaled_outputs() { scaled_workers_.clear(); }
+
     // One URL, or two (screen{n} and screen0) for the primary monitor.
     std::vector<std::string> make_rtsp_urls() const;
 
@@ -121,6 +128,9 @@ private:
     std::unique_ptr<FramePump>                    frame_pump_;       ///< Frame pump
     std::unique_ptr<EncoderController>            encoder_;          ///< Encoder
     std::vector<std::unique_ptr<RtspPublisherClient>> rtsp_clients_; ///< One client per RTSP URL
+
+    std::vector<scaled_output::Output> scaled_;  ///< Scaled outputs configured for this monitor
+    std::vector<std::unique_ptr<ScaledOutputWorker>> scaled_workers_;  ///< Running scaled outputs
 
     std::shared_ptr<AudioPipeline>         audio_pipeline_;  ///< Shared audio pipeline (nullptr if audio is off)
     std::shared_ptr<AudioSubscriberQueue>  audio_queue_;     ///< This pipeline's audio subscription (nullptr if audio is off)
@@ -149,7 +159,7 @@ private:
     /// monitor). Set by do_init_and_capture()/do_reconfigure() and re-saved when
     /// the streaming loop exits; cleared in do_reconfigure()/teardown_all()
     /// because it may hold a GPU texture of the D3D11 device being released.
-    FrameBuffer initial_frame_buf_;
+    std::shared_ptr<FrameBuffer> initial_frame_buf_;
     FrameMeta   initial_frame_meta_{};
 };
 
@@ -169,9 +179,11 @@ public:
     /**
      * @brief Init logging, metrics and (if enabled) the shared audio pipeline.
      *
+     * Fails if two scaled_outputs entries select the same height on a connected monitor.
+     *
      * An audio pipeline start failure is only logged; video streams without audio.
      * @param config  Application settings
-     * @param[out] error Message on failure (log sink init)
+     * @param[out] error Message on failure (log sink init, scaled_outputs collision)
      * @return true on success
      */
     bool init(const AppConfig& config, std::string& error);

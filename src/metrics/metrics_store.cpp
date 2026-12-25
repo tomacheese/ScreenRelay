@@ -77,6 +77,43 @@ void MetricsStore::increment_reconnect_attempts(int monitor_number) {
     ++get_stats(monitor_number).reconnect_attempts;
 }
 
+void MetricsStore::clear_scaled_outputs(int monitor_number) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    auto it = stats_.find(monitor_number);
+    if (it != stats_.end()) it->second.scaled.clear();
+}
+
+void MetricsStore::set_scaled_state(int monitor_number, const std::string& path,
+                                    const std::string& state) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    auto& s = get_stats(monitor_number).scaled[path];
+    if (state == "STOPPED" && s.state == "SKIPPED") return;
+    s.state = state;
+    if (state == "SKIPPED") {
+        s.width = s.height = 0;
+        s.codec.clear();
+    }
+}
+
+void MetricsStore::set_scaled_video(int monitor_number, const std::string& path, int w, int h,
+                                    const std::string& codec) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    auto& s = get_stats(monitor_number).scaled[path];
+    s.width  = w;
+    s.height = h;
+    s.codec  = codec;
+}
+
+void MetricsStore::increment_scaled_frames_sent(int monitor_number, const std::string& path) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    ++get_stats(monitor_number).scaled[path].frames_sent;
+}
+
+void MetricsStore::increment_scaled_frames_dropped(int monitor_number, const std::string& path) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    ++get_stats(monitor_number).scaled[path].frames_dropped;
+}
+
 void MetricsStore::mark_session_start() {
     std::lock_guard<std::mutex> lk(mutex_);
     session_start_ms_ = time_utils::system_now_ms();
@@ -105,6 +142,12 @@ std::string MetricsStore::build_metrics_json() const {
             m["frames_dropped"]     = s.frames_dropped;
             m["rtsp_errors"]        = s.rtsp_errors;
             m["reconnect_attempts"] = s.reconnect_attempts;
+            for (const auto& [path, o] : s.scaled) {
+                m["scaled_outputs"][path] = {
+                    {"state", o.state}, {"width", o.width}, {"height", o.height},
+                    {"codec", o.codec}, {"frames_sent", o.frames_sent},
+                    {"frames_dropped", o.frames_dropped}};
+            }
             monitors[std::to_string(monitor_number)] = m;
         }
         j["monitors"] = monitors;
@@ -129,6 +172,11 @@ std::string MetricsStore::build_health_json() const {
             json m;
             m["healthy"] = healthy;
             m["state"]   = s.state;
+            for (const auto& [path, o] : s.scaled) {
+                const bool scaled_healthy = o.state != "FAILED";
+                if (!scaled_healthy) overall_healthy = false;
+                m["scaled_outputs"][path] = {{"healthy", scaled_healthy}, {"state", o.state}};
+            }
             monitors[std::to_string(monitor_number)] = m;
         }
         j["healthy"]  = overall_healthy;
